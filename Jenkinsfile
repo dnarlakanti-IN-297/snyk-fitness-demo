@@ -55,6 +55,8 @@ spec:
     booleanParam(name: 'DEPLOY', defaultValue: true, description: 'Run the Helm deploy stage')
     string(name: 'SNYK_ORG', defaultValue: 'analla', description: 'Snyk organization slug')
     string(name: 'COMPONENT_ID', defaultValue: 'REPLACE_WITH_UNIFY_COMPONENT_ID', description: 'Unify component id (Run API fallback only)')
+    choice(name: 'UNIFY_FORMAT', choices: ['json', 'sarif'], description: 'Report sent to Unify: json = snyk.json (Snyk native JSON), sarif = snyk.sarif')
+    booleanParam(name: 'ALLOW_RUN_API_FALLBACK', defaultValue: false, description: 'If the native step fails, retry via the Unify Run API. Keep off while testing the native json path so failures are visible.')
   }
   environment {
     APP_NAME        = 'snyk-fitness-demo'
@@ -115,13 +117,23 @@ spec:
     stage('Publish Snyk results to Unify') {
       steps {
         script {
+          // Docs: format accepts 'sarif' (default) or 'json'; scanner is required when format is not sarif.
+          def fmt    = params.UNIFY_FORMAT ?: 'sarif'
+          def report = (fmt == 'json') ? 'snyk.json' : 'snyk.sarif'
+          if (!fileExists(report)) { error("${report} not found; Snyk scan did not produce it") }
+          sh "ls -l ${report}; head -c 300 ${report}; echo"
           def nativeOk = false
           try {
-            registerSecurityScan(artifacts: 'snyk.sarif', format: 'sarif', scanner: 'Snyk', archive: true)
+            def resultBefore = currentBuild.currentResult
+            registerSecurityScan(artifacts: report, format: fmt, scanner: 'Snyk', archive: true)
             nativeOk = true
-            echo 'registerSecurityScan (native) succeeded'
+            echo "registerSecurityScan (native) returned: format=${fmt}, file=${report}, build result before=${resultBefore}, after=${currentBuild.currentResult}"
+            // Docs: if Unify cannot use the report, the build may be marked UNSTABLE instead of throwing.
+            // Snyk findings already set UNSTABLE, so check the console log and Unify for the outcome.
           } catch (e) {
-            echo "registerSecurityScan (native) failed: ${e.message} -> using the Unify Run API fallback"
+            echo "registerSecurityScan (native) failed: format=${fmt}: ${e.message}"
+            if (!params.ALLOW_RUN_API_FALLBACK) { error("Native registerSecurityScan failed for format=${fmt}; fallback disabled") }
+            echo '-> using the Unify Run API fallback'
           }
           if (!nativeOk) {
             container('maven') {
@@ -129,7 +141,7 @@ spec:
                 def unify = load 'unify-integration.groovy'
                 def runId = unify.createRun(params.COMPONENT_ID, env.BRANCH_NAME, env.JOB_NAME, env.BUILD_URL, (env.GIT_COMMIT ?: ''), env.BUILD_NUMBER)
                 echo "Unify run id: ${runId}"
-                unify.registerSecurityResult(params.COMPONENT_ID, runId, "${env.WORKSPACE}/snyk.sarif", 'Snyk', 'sarif')
+                unify.registerSecurityResult(params.COMPONENT_ID, runId, "${env.WORKSPACE}/${report}", 'Snyk', fmt)
                 unify.finalizeRun(params.COMPONENT_ID, runId, 'SUCCEEDED')
               }
             }

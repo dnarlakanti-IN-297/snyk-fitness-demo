@@ -56,6 +56,7 @@ spec:
     booleanParam(name: 'DEPLOY', defaultValue: true, description: 'Run the Helm deploy stage')
     string(name: 'SNYK_ORG', defaultValue: 'analla', description: 'Snyk organization slug')
     string(name: 'COMPONENT_ID', defaultValue: 'REPLACE_WITH_UNIFY_COMPONENT_ID', description: 'Unify component id')
+    choice(name: 'UNIFY_FORMAT', choices: ['json', 'sarif'], description: 'Report sent to Unify: json = snyk.json (Snyk native JSON), sarif = snyk.sarif')
   }
   environment {
     APP_NAME        = 'snyk-fitness-single'
@@ -122,7 +123,11 @@ spec:
             def sha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
             env.UNIFY_RUN_ID = unify.createRun(params.COMPONENT_ID, params.BRANCH, env.JOB_NAME, env.BUILD_URL, sha, env.BUILD_NUMBER)
             echo "Unify run id: ${env.UNIFY_RUN_ID}"
-            unify.registerSecurityResult(params.COMPONENT_ID, env.UNIFY_RUN_ID, "${env.WORKSPACE}/snyk.sarif", 'Snyk', 'sarif')
+            def fmt    = params.UNIFY_FORMAT ?: 'sarif'
+            def report = (fmt == 'json') ? 'snyk.json' : 'snyk.sarif'
+            if (!fileExists(report)) { error("${report} not found; Snyk scan did not produce it") }
+            def resp = unify.registerSecurityResult(params.COMPONENT_ID, env.UNIFY_RUN_ID, "${env.WORKSPACE}/${report}", 'Snyk', fmt)
+            echo "Unify security-results response (format=${fmt}): ${resp}"
           }
         }
       }
