@@ -1,9 +1,9 @@
 // SINGLE (non-multibranch) Pipeline job: Build + Test -> Snyk Open Source scan -> publish SARIF to CloudBees Unify -> image -> Helm deploy.
 // Fictional demo. Same stages as Jenkinsfile, but Unify publishing goes through the Unify Run API only
 // (unify-integration.groovy), because the native registerSecurityScan step is documented for Multibranch jobs.
-// Requires Jenkins credentials: snyk-token (Secret text), nexus-repo-credentials (Username/Password),
-// cloudbees-unify-api-token (Secret text).
-// Job setup: Pipeline script from SCM (Git, github-credentials), branch */main, script path Jenkinsfile.single.
+// Requires Jenkins credentials: dnarlakanti-snyk-token (Secret text), nexus-repo-credentials (Username/Password),
+// dnarlakanti-unify-api-token (Secret text).
+// Job setup: Pipeline script from SCM (Git, dnarlakanti-github), branch */main, script path Jenkinsfile.single.
 
 pipeline {
   agent {
@@ -53,15 +53,15 @@ spec:
   }
   parameters {
     string(name: 'BRANCH', defaultValue: 'main', description: 'Branch label used for naming and Unify')
-    booleanParam(name: 'DEPLOY', defaultValue: true, description: 'Run the Helm deploy stage')
-    string(name: 'SNYK_ORG', defaultValue: 'analla', description: 'Snyk organization slug')
+    booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Run the Helm deploy stage')
+    string(name: 'SNYK_ORG', defaultValue: '', description: 'Snyk organization slug (empty = default org of the token)')
     string(name: 'COMPONENT_ID', defaultValue: 'REPLACE_WITH_UNIFY_COMPONENT_ID', description: 'Unify component id')
     choice(name: 'UNIFY_FORMAT', choices: ['json', 'sarif'], description: 'Report sent to Unify: json = snyk.json (Snyk native JSON), sarif = snyk.sarif')
   }
   environment {
     APP_NAME        = 'snyk-fitness-single'
-    UNIFY_TOKEN     = credentials('cloudbees-unify-api-token')
-    SNYK_TOKEN      = credentials('snyk-token')
+    UNIFY_TOKEN     = credentials('dnarlakanti-unify-api-token')
+    SNYK_TOKEN      = credentials('dnarlakanti-snyk-token')
     REGISTRY        = 'nexus-docker.34.75.0.106.nip.io'
     IMAGE_TAG       = "${params.BRANCH.replaceAll('[^A-Za-z0-9_.-]', '-')}-${env.BUILD_NUMBER}"
     UNIFY_API_BASE  = 'https://api.cloudbees.io'
@@ -94,7 +94,7 @@ spec:
               chmod +x .snyk-bin/snyk
               .snyk-bin/snyk --version
               # SNYK_TOKEN is read by the CLI from the environment (bound credential), never printed
-              .snyk-bin/snyk test --file=pom.xml --org="${SNYK_ORG}" --severity-threshold=low \
+              .snyk-bin/snyk test --file=pom.xml ${SNYK_ORG:+--org=$SNYK_ORG} --severity-threshold=low \
                 --sarif-file-output=snyk.sarif --json-file-output=snyk.json
               RC=$?
               echo "snyk test exit code: $RC"
@@ -107,7 +107,7 @@ spec:
               error("Snyk scan failed to run (exit ${rc})")
             }
             // creates or updates the project in the Snyk UI (no manual project needed [unverified, check Snyk UI])
-            sh '''.snyk-bin/snyk monitor --file=pom.xml --org="${SNYK_ORG}" --project-name="${APP_NAME}/${BRANCH}" || echo "snyk monitor failed (non-fatal)"'''
+            sh '''.snyk-bin/snyk monitor --file=pom.xml ${SNYK_ORG:+--org=$SNYK_ORG} --project-name="${APP_NAME}/${BRANCH}" || echo "snyk monitor failed (non-fatal)"'''
           }
         }
       }

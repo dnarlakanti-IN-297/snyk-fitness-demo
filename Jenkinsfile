@@ -1,7 +1,7 @@
 // Multibranch pipeline: Build + Test -> Snyk Open Source scan -> publish SARIF to CloudBees Unify -> image -> Helm deploy.
 // Fictional demo. App adapted from the income sample (Income-single-pipeline/fitness-single-pipeline-tracker).
-// Requires Jenkins credentials: snyk-token (Secret text), nexus-repo-credentials (Username/Password),
-// cloudbees-unify-api-token (Secret text, only for the Run API fallback).
+// Requires Jenkins credentials: dnarlakanti-snyk-token (Secret text), nexus-repo-credentials (Username/Password),
+// dnarlakanti-unify-api-token (Secret text, only for the Run API fallback).
 // Unify publish: native registerSecurityScan (documented for Multibranch, scanner "Snyk" is in the supported list),
 // with the Unify Run API as fallback when the native step fails (it returned 404 errorCode=5 in earlier tests).
 
@@ -52,15 +52,15 @@ spec:
     timeout(time: 40, unit: 'MINUTES')
   }
   parameters {
-    booleanParam(name: 'DEPLOY', defaultValue: true, description: 'Run the Helm deploy stage')
-    string(name: 'SNYK_ORG', defaultValue: 'analla', description: 'Snyk organization slug')
+    booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Run the Helm deploy stage')
+    string(name: 'SNYK_ORG', defaultValue: '', description: 'Snyk organization slug (empty = default org of the token)')
     string(name: 'COMPONENT_ID', defaultValue: 'REPLACE_WITH_UNIFY_COMPONENT_ID', description: 'Unify component id (Run API fallback only)')
     choice(name: 'UNIFY_FORMAT', choices: ['json', 'sarif'], description: 'Report sent to Unify: json = snyk.json (Snyk native JSON), sarif = snyk.sarif')
     booleanParam(name: 'ALLOW_RUN_API_FALLBACK', defaultValue: false, description: 'If the native step fails, retry via the Unify Run API. Keep off while testing the native json path so failures are visible.')
   }
   environment {
     APP_NAME        = 'snyk-fitness-demo'
-    SNYK_TOKEN      = credentials('snyk-token')
+    SNYK_TOKEN      = credentials('dnarlakanti-snyk-token')
     REGISTRY        = 'nexus-docker.34.75.0.106.nip.io'
     IMAGE_TAG       = "${env.BRANCH_NAME.replaceAll('[^A-Za-z0-9_.-]', '-')}-${env.BUILD_NUMBER}"
     UNIFY_API_BASE  = 'https://api.cloudbees.io'
@@ -93,7 +93,7 @@ spec:
               chmod +x .snyk-bin/snyk
               .snyk-bin/snyk --version
               # SNYK_TOKEN is read by the CLI from the environment (bound credential), never printed
-              .snyk-bin/snyk test --file=pom.xml --org="${SNYK_ORG}" --severity-threshold=low \
+              .snyk-bin/snyk test --file=pom.xml ${SNYK_ORG:+--org=$SNYK_ORG} --severity-threshold=low \
                 --sarif-file-output=snyk.sarif --json-file-output=snyk.json
               RC=$?
               echo "snyk test exit code: $RC"
@@ -106,7 +106,7 @@ spec:
               error("Snyk scan failed to run (exit ${rc})")
             }
             // creates or updates the project in the Snyk UI (no manual project needed [unverified, check Snyk UI])
-            sh '''.snyk-bin/snyk monitor --file=pom.xml --org="${SNYK_ORG}" --project-name="${APP_NAME}/${BRANCH_NAME}" || echo "snyk monitor failed (non-fatal)"'''
+            sh '''.snyk-bin/snyk monitor --file=pom.xml ${SNYK_ORG:+--org=$SNYK_ORG} --project-name="${APP_NAME}/${BRANCH_NAME}" || echo "snyk monitor failed (non-fatal)"'''
           }
         }
       }
@@ -137,7 +137,7 @@ spec:
           }
           if (!nativeOk) {
             container('maven') {
-              withCredentials([string(credentialsId: 'cloudbees-unify-api-token', variable: 'UNIFY_TOKEN')]) {
+              withCredentials([string(credentialsId: 'dnarlakanti-unify-api-token', variable: 'UNIFY_TOKEN')]) {
                 def unify = load 'unify-integration.groovy'
                 def runId = unify.createRun(params.COMPONENT_ID, env.BRANCH_NAME, env.JOB_NAME, env.BUILD_URL, (env.GIT_COMMIT ?: ''), env.BUILD_NUMBER)
                 echo "Unify run id: ${runId}"
