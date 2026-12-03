@@ -182,6 +182,7 @@ spec:
     }
   }
   post {
-    always { sh 'rm -f .snyk-bin/snyk' }
+    // snyk binary was downloaded as root inside the maven container, so remove it from there
+    always { container('maven') { sh 'rm -f .snyk-bin/snyk' } }
   }
 }
