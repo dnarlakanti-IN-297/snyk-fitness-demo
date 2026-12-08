@@ -125,7 +125,7 @@ spec:
           def nativeOk = false
           try {
             def resultBefore = currentBuild.currentResult
-            registerSecurityScan(artifacts: report, format: fmt, scanner: 'Snyk', archive: true)
+            registerSecurityScan(artifacts: report, format: fmt, scanner: 'snykcode', archive: true)
             nativeOk = true
             echo "registerSecurityScan (native) returned: format=${fmt}, file=${report}, build result before=${resultBefore}, after=${currentBuild.currentResult}"
             // Docs: if Unify cannot use the report, the build may be marked UNSTABLE instead of throwing.
