@@ -1,6 +1,7 @@
-// Multibranch pipeline: Build + Test -> Snyk Open Source scan -> publish SARIF to CloudBees Unify -> image -> Helm deploy.
+// Multibranch pipeline: Build + Test -> Snyk Open Source scan -> publish results to CloudBees Unify.
 // Fictional demo. App adapted from the income sample (Income-single-pipeline/fitness-single-pipeline-tracker).
-// Requires Jenkins credentials: dnarlakanti-snyk-token (Secret text), nexus-repo-credentials (Username/Password),
+// Image build and Helm deploy stages removed: not needed for the Unify security-scan test.
+// Requires Jenkins credentials: dnarlakanti-snyk-token (Secret text),
 // dnarlakanti-unify-api-token (Secret text, only for the Run API fallback).
 // Unify publish: native registerSecurityScan (documented for Multibranch, scanner "Snyk" is in the supported list),
 // with the Unify Run API as fallback when the native step fails (it returned 404 errorCode=5 in earlier tests).
@@ -30,18 +31,6 @@ spec:
       limits: {cpu: "2", memory: 2Gi}
     volumeMounts:
     - {name: m2, mountPath: /root/.m2}
-  - name: kaniko
-    image: gcr.io/kaniko-project/executor:debug
-    command: ["sleep"]
-    args: ["99d"]
-    resources:
-      requests: {cpu: 50m, memory: 256Mi}
-  - name: helm
-    image: alpine/k8s:1.29.2
-    command: ["sleep"]
-    args: ["99d"]
-    resources:
-      requests: {cpu: 10m, memory: 64Mi}
   volumes:
   - {name: m2, emptyDir: {}}
 '''
@@ -52,7 +41,6 @@ spec:
     timeout(time: 40, unit: 'MINUTES')
   }
   parameters {
-    booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Run the Helm deploy stage')
     string(name: 'SNYK_ORG', defaultValue: '', description: 'Snyk organization slug (empty = default org of the token)')
     string(name: 'COMPONENT_ID', defaultValue: 'REPLACE_WITH_UNIFY_COMPONENT_ID', description: 'Unify component id (Run API fallback only)')
     choice(name: 'UNIFY_FORMAT', choices: ['json', 'sarif'], description: 'Report sent to Unify: json = snyk.json (Snyk native JSON), sarif = snyk.sarif')
@@ -61,10 +49,7 @@ spec:
   environment {
     APP_NAME        = 'snyk-fitness-demo'
     SNYK_TOKEN      = credentials('dnarlakanti-snyk-token')
-    REGISTRY        = 'nexus-docker.34.75.0.106.nip.io'
-    IMAGE_TAG       = "${env.BRANCH_NAME.replaceAll('[^A-Za-z0-9_.-]', '-')}-${env.BUILD_NUMBER}"
     UNIFY_API_BASE  = 'https://api.cloudbees.io'
-    DEPLOY_NS       = 'snyk-demo'
   }
   stages {
     stage('Build and test') {
@@ -146,37 +131,6 @@ spec:
               }
             }
           }
-        }
-      }
-    }
-    stage('Build image') {
-      when { expression { params.DEPLOY } }
-      steps {
-        container('kaniko') {
-          withCredentials([usernamePassword(credentialsId: 'nexus-repo-credentials', usernameVariable: 'NEXUS_USER', passwordVariable: 'NEXUS_PASS')]) {
-            sh '''
-              AUTH=$(printf '%s:%s' "$NEXUS_USER" "$NEXUS_PASS" | base64 | tr -d '\\n')
-              mkdir -p /kaniko/.docker
-              printf '{"auths":{"%s":{"auth":"%s"}}}' "$REGISTRY" "$AUTH" > /kaniko/.docker/config.json
-              /kaniko/executor --context="$(pwd)" --dockerfile=Dockerfile \
-                --destination="$REGISTRY/$APP_NAME:$IMAGE_TAG" --insecure --skip-tls-verify
-            '''
-          }
-        }
-      }
-    }
-    stage('Deploy (Helm)') {
-      when { expression { params.DEPLOY } }
-      steps {
-        container('helm') {
-          sh '''
-            helm upgrade --install "$APP_NAME" k8s/helm-chart -n "$DEPLOY_NS" --create-namespace \
-              --set replicaCount=1 --set image.repository="$REGISTRY/$APP_NAME" --set image.tag="$IMAGE_TAG" \
-              --set image.pullPolicy=IfNotPresent --set ingress.enabled=false --set service.type=ClusterIP \
-              --set resources.requests.cpu=50m --set resources.requests.memory=256Mi \
-              --wait --timeout 5m
-            kubectl -n "$DEPLOY_NS" get pods -l app=fitness-tracker
-          '''
         }
       }
     }
