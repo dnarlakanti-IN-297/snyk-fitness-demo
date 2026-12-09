@@ -1,4 +1,4 @@
-// Multibranch pipeline: Build + Test -> Snyk Open Source scan -> publish results to CloudBees Unify.
+// Multibranch pipeline: Build + Test -> Snyk Code (SAST) scan -> publish results to CloudBees Unify (scanner 'snykcode').
 // Fictional demo. App adapted from the income sample (Income-single-pipeline/fitness-single-pipeline-tracker).
 // Image build and Helm deploy stages removed: not needed for the Unify security-scan test.
 // Requires Jenkins credentials: dnarlakanti-snyk-token (Secret text),
@@ -43,7 +43,7 @@ spec:
   parameters {
     string(name: 'SNYK_ORG', defaultValue: '', description: 'Snyk organization slug (empty = default org of the token)')
     string(name: 'COMPONENT_ID', defaultValue: 'REPLACE_WITH_UNIFY_COMPONENT_ID', description: 'Unify component id (Run API fallback only)')
-    choice(name: 'UNIFY_FORMAT', choices: ['json', 'sarif'], description: 'Report sent to Unify: json = snyk.json (Snyk native JSON), sarif = snyk.sarif')
+    choice(name: 'UNIFY_FORMAT', choices: ['sarif', 'json'], description: 'Report sent to Unify: json = snyk.json (Snyk native JSON), sarif = snyk.sarif')
     booleanParam(name: 'ALLOW_RUN_API_FALLBACK', defaultValue: false, description: 'If the native step fails, retry via the Unify Run API. Keep off while testing the native json path so failures are visible.')
   }
   environment {
@@ -69,7 +69,8 @@ spec:
       steps {
         container('maven') {
           script {
-            // exit code: 0 = no issues, 1 = issues found (build UNSTABLE, not failed), 2+ = scan could not run
+            // Snyk Code (SAST) scan of the source tree. Exit code: 0 = no issues, 1 = issues found (build UNSTABLE),
+            // 2 = failure (e.g. Snyk Code not enabled for the org), 3 = no supported files.
             def rc = sh(returnStatus: true, script: '''
               set -u
               ARCH=$(uname -m); BIN=snyk-linux; [ "$ARCH" = "aarch64" ] && BIN=snyk-linux-arm64
@@ -78,20 +79,18 @@ spec:
               chmod +x .snyk-bin/snyk
               .snyk-bin/snyk --version
               # SNYK_TOKEN is read by the CLI from the environment (bound credential), never printed
-              .snyk-bin/snyk test --file=pom.xml ${SNYK_ORG:+--org=$SNYK_ORG} --severity-threshold=low \
+              .snyk-bin/snyk code test ${SNYK_ORG:+--org=$SNYK_ORG} --severity-threshold=low \
                 --sarif-file-output=snyk.sarif --json-file-output=snyk.json
               RC=$?
-              echo "snyk test exit code: $RC"
+              echo "snyk code test exit code: $RC"
               exit $RC
             ''')
-            echo "snyk test returned ${rc}"
+            echo "snyk code test returned ${rc}"
             if (rc == 1) {
-              unstable('Snyk found vulnerabilities (expected for this demo)')
+              unstable('Snyk Code found issues (expected for this demo)')
             } else if (rc != 0) {
-              error("Snyk scan failed to run (exit ${rc})")
+              error("Snyk Code scan failed to run (exit ${rc}); check that Snyk Code is enabled for the Snyk org")
             }
-            // creates or updates the project in the Snyk UI (no manual project needed [unverified, check Snyk UI])
-            sh '''.snyk-bin/snyk monitor --file=pom.xml ${SNYK_ORG:+--org=$SNYK_ORG} --project-name="${APP_NAME}/${BRANCH_NAME}" || echo "snyk monitor failed (non-fatal)"'''
           }
         }
       }
