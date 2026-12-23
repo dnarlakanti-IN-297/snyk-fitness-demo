@@ -1,0 +1,30 @@
+apiVersion: automation.cloudbees.io/v1alpha1
+kind: workflow
+name: sonarqube-explicit-scan
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  sonarqube:
+    # Edge runner label. The `uses:` steps below need the runner in container (Docker) mode, not Native.
+    runs-on: [ecommerce-runner-docker]
+    steps:
+      - name: Check out source code
+        uses: cloudbees-io/checkout@v1
+
+      # SonarQube's Java analysis needs compiled classes, so build first.
+      - name: Build and test
+        uses: docker://maven:3.9-eclipse-temurin-17
+        shell: sh
+        run: mvn -B clean verify
+
+      - name: Scan with SonarQube
+        uses: cloudbees-io/sonarqube-plugin@v1
+        with:
+          url: ${{ vars.SONARQUBE_URL }}
+          token: ${{ secrets.SONARQUBE_TOKEN }}
+          use-properties-project-key: "true"
